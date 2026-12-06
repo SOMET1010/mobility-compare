@@ -1,0 +1,81 @@
+# mobility-compare quality gate — Azure DevOps est le moteur CI des projets ANSUT
+# (DevOps-ANSUT/PASS-Patrick-Dev, modèle : maestro-quality, pipeline n° 44).
+# GitHub sert à héberger le code. `.github/workflows/ci.yml` reste en place tant que ce
+# pipeline n'a pas tourné et été vérifié (pas de trou de qualité).
+#
+# Étapes reprises à l'identique de .github/workflows/ci.yml : aucune étape inventée.
+trigger:
+  branches:
+    include:
+      - main
+pr:
+  branches:
+    include:
+      - main
+
+name: mobility-compare-quality-$(Date:yyyyMMdd)$(Rev:.r)
+
+pool:
+  vmImage: ubuntu-22.04
+
+variables:
+  CI: 'true'
+
+jobs:
+  - job: quality
+    displayName: 'Secrets, typecheck, lint, invariants, tests, build'
+    timeoutInMinutes: 20
+    steps:
+      # Historique complet requis : tests/architecture/secrets.test.ts scanne
+      # « git log -p --all ». Un clone superficiel fait échouer ce contrôle à tort.
+      - checkout: self
+        clean: true
+        fetchDepth: 0
+
+      - task: NodeTool@0
+        displayName: 'Node.js 22'
+        inputs:
+          versionSpec: '22.x'
+
+      - bash: npm ci --no-audit --no-fund
+        displayName: 'Install locked dependencies (npm ci)'
+
+      - bash: npm run check:secrets
+        displayName: 'Contrôle des secrets client (porte pre-build)'
+
+      - bash: npm run typecheck
+        displayName: 'Typecheck'
+
+      - bash: npm run lint
+        displayName: 'ESLint'
+
+      - bash: npm run test:arch
+        displayName: "Tests d'architecture (invariants I1-I4, ADR-001, sécurité)"
+
+      - bash: npm test
+        displayName: 'Tests (vitest)'
+
+      - bash: npm run build
+        displayName: 'Build (prebuild + build + postbuild)'
+
+  - job: e2e
+    displayName: 'Smoke tests Playwright'
+    timeoutInMinutes: 20
+    steps:
+      - checkout: self
+        clean: true
+
+      - task: NodeTool@0
+        displayName: 'Node.js 22'
+        inputs:
+          versionSpec: '22.x'
+
+      - bash: npm ci --no-audit --no-fund
+        displayName: 'Install locked dependencies (npm ci)'
+
+      - bash: npx playwright install --with-deps chromium
+        displayName: 'Installer Chromium (version liée à @playwright/test)'
+
+      # Le webServer de playwright.config.ts construit, sert sur :4173 et attend.
+      - bash: npm run test:e2e
+        displayName: 'Smoke tests e2e (2 tests)'
